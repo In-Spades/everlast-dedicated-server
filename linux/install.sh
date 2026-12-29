@@ -55,6 +55,11 @@ Every option is prompted unless it is passed here or --yes is used. Run it again
   --xp-rate NUMBER         Multiplier from 0.1 to 10
   --gather-rate NUMBER     Multiplier from 0.1 to 10
   --loot-rate NUMBER       Multiplier from 0.1 to 10
+  --exchange yes|no        Players can trade on the Player Exchange
+  --stack-size NUMBER      0.5 halves resource stacks, a whole number from 1 to 10 multiplies every stack
+  --bank-boxes yes|no      Bank boxes work like a bank teller instead of taking deposits only
+  --desolate-decay VALUE   How fast rebuilt locations wear down: off, half, normal or double
+  --invasions VALUE        How often invasions land: off, half, normal or double
   --respawn-scaling yes|no Faster respawns near several players
   --respawn-radius NUMBER  Nearby-player radius from 1 to 500 metres
   --respawn-speedup NUMBER Speedup per extra player from 0 to 10
@@ -64,8 +69,11 @@ Every option is prompted unless it is passed here or --yes is used. Run it again
   --max-characters NUMBER  Characters per Steam account from 1 to 100
   --transfers yes|no
   --max-import-level NUMBER
+                           Highest Power a character can arrive with, 0 means any
   --strip-gear yes|no
   --import-allowlist IDS   Comma-separated SteamID64 IDs
+  --portable-snapshots yes|no
+                           Players can take characters from this world to other worlds
   --install-docker yes|no  Install Docker when it is missing
   --service yes|no         Start now and keep running, also after a reboot
   --firewall yes|no        Open the ports in ufw or firewalld
@@ -78,8 +86,9 @@ EOF
 }
 
 OPTIONS=(INSTALL_DIR DATA_DIR WORLD SERVER_NAME PORT QUERY_PORT REGION MAX_PLAYERS PASSWORD ADMINS DIFFICULTY WORLD_DISPLAY_NAME DESCRIPTION
-    PVP DEATH_PENALTY XP_RATE GATHER_RATE LOOT_RATE RESPAWN_SCALING RESPAWN_RADIUS RESPAWN_SPEEDUP RESPAWN_FLOOR AFK_THRESHOLD_SECONDS
-    MAX_CHARACTERS TRANSFERS MAX_IMPORT_LEVEL STRIP_GEAR IMPORT_ALLOWLIST INSTALL_DOCKER SERVICE FIREWALL)
+    PVP DEATH_PENALTY XP_RATE GATHER_RATE LOOT_RATE EXCHANGE STACK_SIZE BANK_BOXES DESOLATE_DECAY INVASIONS
+    RESPAWN_SCALING RESPAWN_RADIUS RESPAWN_SPEEDUP RESPAWN_FLOOR AFK_THRESHOLD_SECONDS
+    MAX_CHARACTERS TRANSFERS MAX_IMPORT_LEVEL STRIP_GEAR IMPORT_ALLOWLIST PORTABLE_SNAPSHOTS INSTALL_DOCKER SERVICE FIREWALL)
 declare -A GIVEN=()
 need_value() { [ "$#" -ge 2 ] || fail "$1 needs a value."; }
 while [ "$#" -gt 0 ]; do
@@ -153,9 +162,11 @@ range() { [[ $3 =~ ^(0|[1-9][0-9]*)$ ]] && [ "$3" -ge "$1" ] && [ "$3" -le "$2" 
 whole() { [[ $1 =~ ^(0|[1-9][0-9]{0,8})$ ]] || { echo "Use 0 or a whole number."; return 1; }; }
 afk_threshold() { [[ $1 =~ ^(0|[1-9][0-9]{0,5})$ ]] && { [ "$1" -eq 0 ] || { [ "$1" -ge 60 ] && [ "$1" -le 86400 ]; }; } || { echo "Use 0 to turn AFK off, or a whole number from 60 to 86400."; return 1; }; }
 rate() { [[ $1 =~ ^(0|[1-9][0-9]*)(\.[0-9]+)?$ ]] && awk -v r="$1" 'BEGIN { exit !(r >= 0.1 && r <= 10) }' || { echo "Use a number from 0.1 to 10, such as 1 or 1.5."; return 1; }; }
+stack_size() { [[ $1 =~ ^(0|[1-9][0-9]*)(\.[0-9]+)?$ ]] && awk -v s="$1" 'BEGIN { exit !(s == 0.5 || (s == int(s) && s >= 1 && s <= 10)) }' || { echo "Use 0.5, or a whole number from 1 to 10."; return 1; }; }
 decimal_range() { [[ $3 =~ ^(0|[1-9][0-9]*)(\.[0-9]+)?$ ]] && awk -v r="$3" -v lo="$1" -v hi="$2" 'BEGIN { exit !(r >= lo && r <= hi) }' || { echo "Use a number from $1 to $2."; return 1; }; }
 query_port() { port "$2" >/dev/null || { port "$2"; return 1; }; [ "$2" != "$1" ] || { echo "The query port must be different from the game port."; return 1; }; }
 region() { case ${1,,} in usa|0) printf 'Usa' ;; eu|1) printf 'Eu' ;; oce|2) printf 'Oce' ;; *) echo "Use Usa, Eu or Oce."; return 1 ;; esac; }
+pace() { case ${1,,} in off|0) printf 'Off' ;; half|1) printf 'Half' ;; normal|2) printf 'Normal' ;; double|3) printf 'Double' ;; *) echo "Use off, half, normal or double."; return 1 ;; esac; }
 steam_ids() { [ -z "$1" ] || [[ $1 =~ ^[0-9]{17}(,[0-9]{17})*$ ]] || { echo "Use 17-digit SteamID64 numbers separated by commas, with no spaces."; return 1; }; }
 world_name() { [[ $1 =~ ^[A-Za-z0-9_-]{1,32}$ ]] || { echo "Use 1 to 32 letters, digits, - or _."; return 1; }; }
 length() { [ "${#3}" -ge "$1" ] && [ "${#3}" -le "$2" ] || { echo "Use $1 to $2 characters."; return 1; }; }
@@ -175,6 +186,9 @@ json_get() {
     [ -f "$1" ] && value=$(jq -r --arg p "$2" '(try getpath($p | split(".")) catch null) | if . == null then empty else tostring end' "$1")
     if [ -n "$value" ]; then printf '%s' "$value"; else printf '%s' "$3"; fi
 }
+
+# world_pace KEY: a pace setting of the world, or Normal when it is missing or unreadable, as the server reads it.
+world_pace() { local value; value=$(pace "$(json_get "$WORLD_FILE" "$1" Normal)") || value=Normal; printf '%s' "$value"; }
 
 # Reads a key without caring about JSON key case.
 json_get_ci() {
@@ -369,6 +383,17 @@ ask DEATH_PENALTY "Death penalty (shop or keep)" "$death_default" death
 ask XP_RATE "XP multiplier" "$(json_get "$WORLD_FILE" XpRate 1)" rate
 ask GATHER_RATE "Gathering multiplier" "$(json_get "$WORLD_FILE" GatherRate 1)" rate
 ask LOOT_RATE "Loot multiplier" "$(json_get "$WORLD_FILE" LootRate 1)" rate
+exchange_default=$(json_get "$WORLD_FILE" ExchangeEnabled true); [ "$exchange_default" = false ] && exchange_default=no || exchange_default=yes
+ask EXCHANGE "Players can trade on the Player Exchange (yes or no)" "$exchange_default" yes_no
+info "Stack size: 0.5 halves resources only, such as ore, logs and herbs. A whole number from 1 to 10 multiplies every stack."
+ask STACK_SIZE "Stack size" "$(json_get "$WORLD_FILE" StackMultiplier 1)" stack_size
+bank_default=$(json_get "$WORLD_FILE" BankBoxFullAccess false); [ "$bank_default" = true ] && bank_default=yes || bank_default=no
+info "Bank boxes: yes makes them work like a bank teller, with withdrawing and no fee. No lets them take deposits only."
+ask BANK_BOXES "Bank boxes work like a bank teller (yes or no)" "$bank_default" yes_no
+ask DESOLATE_DECAY "How fast rebuilt locations wear down (off, half, normal or double)" "$(world_pace DesolateDecay)" pace
+DESOLATE_DECAY=$(pace "$DESOLATE_DECAY")
+ask INVASIONS "How often invasions land (off, half, normal or double)" "$(world_pace Invasions)" pace
+INVASIONS=$(pace "$INVASIONS")
 
 info ""
 info "Respawn scaling"
@@ -391,10 +416,12 @@ info "Characters"
 ask MAX_CHARACTERS "Characters per Steam account" "$(json_get "$WORLD_FILE" MaxCharactersPerUser 10)" range 1 100
 transfers_default=$(json_get "$WORLD_FILE" AcceptsTransfers false); [ "$transfers_default" = true ] && transfers_default=yes || transfers_default=no
 ask TRANSFERS "Accept characters from other worlds (yes or no)" "$transfers_default" yes_no
-ask MAX_IMPORT_LEVEL "Highest level a character can arrive with, 0 means any" "$(json_get "$WORLD_FILE" MaxImportLevel 0)" whole
+ask MAX_IMPORT_LEVEL "Highest Power a character can arrive with, 0 means any" "$(json_get "$WORLD_FILE" MaxImportLevel 0)" whole
 strip_default=$(json_get "$WORLD_FILE" StripGearOnImport false); [ "$strip_default" = true ] && strip_default=yes || strip_default=no
 ask STRIP_GEAR "Remove gear from arriving characters (yes or no)" "$strip_default" yes_no
 ask IMPORT_ALLOWLIST "Steam IDs allowed to bring characters in, empty means everyone" "$(json_get "$WORLD_FILE" ImportAllowlist "")" steam_ids
+snapshots_default=$(json_get "$WORLD_FILE" PortableSnapshots true); [ "$snapshots_default" = false ] && snapshots_default=no || snapshots_default=yes
+ask PORTABLE_SNAPSHOTS "Players can take characters from this world to other worlds (yes or no)" "$snapshots_default" yes_no
 
 STEAM_BRANCH=${EVERLAST_STEAM_BRANCH:-$(env_get STEAM_BRANCH)}; STEAM_BRANCH=${STEAM_BRANCH:-public}
 [[ $STEAM_BRANCH =~ ^[A-Za-z0-9_.-]+$ ]] || fail "EVERLAST_STEAM_BRANCH can only hold letters, digits, ., - and _."
@@ -424,6 +451,11 @@ info "  Admins:          ${ADMINS:-none}"
 info "  Description:     ${DESCRIPTION:-none}"
 info "  PvP:             $PVP, death penalty $DEATH_PENALTY"
 info "  Rates:           XP $XP_RATE, gathering $GATHER_RATE, loot $LOOT_RATE"
+info "  Exchange:        $EXCHANGE"
+info "  Stack size:      $STACK_SIZE"
+info "  Full bank boxes: $BANK_BOXES"
+info "  Desolate decay:  $DESOLATE_DECAY"
+info "  Invasions:       $INVASIONS"
 if [ "$RESPAWN_SCALING" = yes ]; then
     info "  Respawn scaling: yes, radius ${RESPAWN_RADIUS}m, speedup $RESPAWN_SPEEDUP, floor $RESPAWN_FLOOR"
 else
@@ -434,8 +466,9 @@ if [ "$AFK_THRESHOLD_SECONDS" -eq 0 ]; then
 else
     info "  AFK:             after $AFK_THRESHOLD_SECONDS seconds without activity"
 fi
-info "  Characters:      $MAX_CHARACTERS per account, transfers $TRANSFERS, max import level $MAX_IMPORT_LEVEL, strip gear $STRIP_GEAR"
+info "  Characters:      $MAX_CHARACTERS per account, transfers $TRANSFERS, max import Power $MAX_IMPORT_LEVEL, strip gear $STRIP_GEAR"
 info "  Import allowed:  ${IMPORT_ALLOWLIST:-everyone}"
+info "  Can leave:       $PORTABLE_SNAPSHOTS"
 if [ -n "$ARCHIVE" ]; then source_text="archive $ARCHIVE"
 elif [ "$SERVER_SOURCE" = archive ]; then source_text="the release archive already installed (--steam switches to Steam)"
 else source_text="Steam, branch $STEAM_BRANCH"
@@ -497,6 +530,9 @@ app_json=$(jq --arg name "$SERVER_NAME" --argjson port "$PORT" --argjson queryPo
 [ "$PVP" = yes ] && pvp_json=true || pvp_json=false
 [ "$TRANSFERS" = yes ] && transfers_json=true || transfers_json=false
 [ "$STRIP_GEAR" = yes ] && strip_json=true || strip_json=false
+[ "$EXCHANGE" = yes ] && exchange_json=true || exchange_json=false
+[ "$BANK_BOXES" = yes ] && bank_json=true || bank_json=false
+[ "$PORTABLE_SNAPSHOTS" = yes ] && snapshots_json=true || snapshots_json=false
 [ "$DEATH_PENALTY" = keep ] && death_json=KeepInventory || death_json=DeathContainer
 [ "$EXISTING_WORLD" = yes ] && new_world=false || new_world=true
 world_json=$(if [ -f "$WORLD_FILE" ]; then cat "$WORLD_FILE"; else echo '{}'; fi)
@@ -504,14 +540,17 @@ created=$(date -u '+%Y-%m-%d %H:%M:%S')
 world_json=$(EVERLAST_PASSWORD="$PASSWORD" jq --argjson new "$new_world" \
     --arg displayName "$WORLD_DISPLAY_NAME" --arg description "$DESCRIPTION" --argjson maxPlayers "$MAX_PLAYERS" \
     --argjson pvp "$pvp_json" --argjson xp "$XP_RATE" --argjson gather "$GATHER_RATE" --argjson loot "$LOOT_RATE" \
+    --argjson exchange "$exchange_json" --argjson stack "$STACK_SIZE" --argjson bank "$bank_json" \
+    --arg decay "$DESOLATE_DECAY" --arg invasions "$INVASIONS" --argjson snapshots "$snapshots_json" \
     --arg death "$death_json" --arg difficulty "$DIFFICULTY" --argjson transfers "$transfers_json" \
     --argjson maxCharacters "$MAX_CHARACTERS" --argjson maxImport "$MAX_IMPORT_LEVEL" --argjson strip "$strip_json" \
     --arg allowlist "$IMPORT_ALLOWLIST" --arg admins "$ADMINS" --arg created "$created" '
     . + {DisplayName: $displayName, Description: $description, MaxPlayers: $maxPlayers, PvPEnabled: $pvp,
-        XpRate: $xp, GatherRate: $gather, LootRate: $loot, DeathPenalty: $death}
+        XpRate: $xp, GatherRate: $gather, LootRate: $loot, DeathPenalty: $death, ExchangeEnabled: $exchange,
+        StackMultiplier: $stack, BankBoxFullAccess: $bank, DesolateDecay: $decay, Invasions: $invasions}
     | if $new then . + {Difficulty: $difficulty} else . end
     | . + {AcceptsTransfers: $transfers, MaxCharactersPerUser: $maxCharacters, MaxImportLevel: $maxImport,
-        StripGearOnImport: $strip, ImportAllowlist: $allowlist, Admins: $admins}
+        StripGearOnImport: $strip, ImportAllowlist: $allowlist, PortableSnapshots: $snapshots, Admins: $admins}
     | if $new then . + {OriginServerId: ""} else . end
     | . + {ServerPassword: $ENV.EVERLAST_PASSWORD}
     | if $new then . + {CreatedDate: $created, LastPlayedDate: $created} else . end' <<<"$world_json") || fail "Could not update $WORLD_FILE."

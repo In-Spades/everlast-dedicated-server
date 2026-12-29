@@ -47,10 +47,10 @@ Press Enter to accept the default shown in brackets. Each question also has a co
 | Server | Server name in the server browser, game port, query port, region (Usa, Eu or Oce), max players, join password (empty means anyone can join) |
 | Access | Admin Steam IDs (optional, they grant nothing in the released server for now) |
 | World | Difficulty (new worlds only), the world name players see, a short description |
-| Gameplay | PvP, death penalty (items go to Death's shop, or players keep them), XP, gathering and loot multipliers from 0.1 to 10 |
+| Gameplay | PvP, death penalty (items go to Death's shop, or players keep them), XP, gathering and loot multipliers from 0.1 to 10, the Player Exchange, stack size, full bank boxes, how fast rebuilt locations wear down, how often invasions land |
 | Respawns | Whether monsters and resources respawn faster when several players are nearby, and if so how close players must be, how much each extra player speeds respawns up, and the shortest a respawn can get |
 | AFK | Seconds without activity before a player is marked AFK, where 0 turns AFK off |
-| Characters | Characters per Steam account, whether characters from other worlds may arrive, their highest level, whether their gear is removed, who may bring them |
+| Characters | Characters per Steam account, whether characters from other worlds may arrive, their highest Power, whether their gear is removed, who may bring them, whether players can take characters from this world to other worlds |
 | Running | Keep it running, open the firewall |
 
 Run the installer again at any time to change settings. It shows the current values as defaults, keeps the world and every setting it does not ask about, and restarts the server with a 2 minute warning to players (straight away when nobody is online).
@@ -153,12 +153,18 @@ The server reads both files every time it starts, so restart it after an edit. A
 | `DeathPenalty` | `DeathContainer` | `DeathContainer` (items go to Death's shop) or `KeepInventory` |
 | `XpRate`, `GatherRate`, `LootRate` | 1 | Multipliers from 0.1 to 10. Values outside that range are clamped, and the log says so |
 | `Difficulty` | `Psychic` | `Hylic`, `Psychic`, `Pneumonic`, `Pyrrhic`, `Sufferer` or `OneShot`. Set it before the world's first start and never change it afterwards |
+| `Invasions` | `Normal` | How often invasions land: `Off`, `Half`, `Normal` or `Double`. `Off` means no invasions and no sieges. It does not change how hard they are |
+| `DesolateDecay` | `Normal` | How fast rebuilt locations wear down: `Off`, `Half`, `Normal` or `Double`. `Off` stops the wear |
+| `StackMultiplier` | 1 | How many of an item fit in one stack. A whole number from 1 to 10 multiplies every stack. 0.5 halves resources only, such as ore, logs and herbs |
+| `BankBoxFullAccess` | `false` | `true` makes the bank boxes around the world work like a bank teller: withdraw, use presets and buy bank space, with no fee. `false` lets them take deposits only |
+| `ExchangeEnabled` | `true` | `false` stops new listings and matches on the Player Exchange. Players can still cancel or collect the offers they already have |
 | `MaxCharactersPerUser` | 10 | Characters per Steam account. The installer accepts 1 to 100 |
 | `AcceptsTransfers` | `false` | Whether characters from other worlds may arrive. One Shot worlds never accept them |
 | `TransferExceptionIds` | empty | SteamID64s allowed to import even when `AcceptsTransfers` is `false`, separated by commas. Empty means no exceptions, so normal public fresh starts stay transfers-off |
-| `MaxImportLevel` | 0 | Highest level an arriving character may have. 0 means any |
+| `MaxImportLevel` | 0 | Highest Power a character may have when it first arrives. 0 means any |
 | `StripGearOnImport` | `false` | Remove an arriving character's gear |
 | `ImportAllowlist` | empty | SteamID64s allowed to bring characters when transfers are accepted, separated by commas. Empty means everyone. This is separate from `TransferExceptionIds` |
+| `PortableSnapshots` | `true` | Whether players can take characters from this world to other worlds. `false` keeps them here. One Shot worlds never let them leave |
 | `Admins` | empty | SteamID64s separated by commas. Grants nothing in the released server for now |
 
 The server manages `OriginServerId`, `CreatedDate` and `LastPlayedDate` itself. Leave them as they are.
@@ -202,6 +208,7 @@ Every setting above can also be given on the command line or as an environment v
 
 - `--NetworkConfig:QueryPort=27100` or `NetworkConfig__QueryPort=27100`
 - `--WorldConfig:MaxPlayers=50` or `WorldConfig__MaxPlayers=50` (world settings go under `WorldConfig`). At the next start this also replaces a limit set with `--admin maxplayers`
+- `--WorldConfig:Invasions=Half` or `WorldConfig__Invasions=Half`
 - `--RespawnScalingConfig:Enabled=false` or `RespawnScalingConfig__Enabled=false`
 - `--AfkConfig:ThresholdSeconds=1800` or `AfkConfig__ThresholdSeconds=1800`
 

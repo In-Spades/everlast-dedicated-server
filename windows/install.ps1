@@ -46,6 +46,16 @@ Experience multiplier from 0.1 to 10.
 Gathering multiplier from 0.1 to 10.
 .PARAMETER LootRate
 Loot multiplier from 0.1 to 10.
+.PARAMETER Exchange
+Whether players can trade on the Player Exchange. Use yes or no.
+.PARAMETER StackSize
+Use 0.5 to halve resource stacks, or a whole number from 1 to 10 to multiply every stack.
+.PARAMETER BankBoxes
+Whether bank boxes work like a bank teller instead of taking deposits only. Use yes or no.
+.PARAMETER DesolateDecay
+How fast rebuilt locations wear down. Use off, half, normal or double.
+.PARAMETER Invasions
+How often invasions land. Use off, half, normal or double.
 .PARAMETER RespawnScaling
 Whether monsters and resources respawn faster near several players. Use yes or no.
 .PARAMETER RespawnRadius
@@ -61,11 +71,13 @@ Characters per Steam account from 1 to 100.
 .PARAMETER Transfers
 Whether character transfers are accepted. Use yes or no.
 .PARAMETER MaxImportLevel
-Highest import level, where 0 allows any level.
+Highest Power a character can arrive with, where 0 allows any.
 .PARAMETER StripGear
 Whether arriving characters lose their gear. Use yes or no.
 .PARAMETER ImportAllowlist
 Comma-separated SteamID64 values allowed to import.
+.PARAMETER PortableSnapshots
+Whether players can take characters from this world to other worlds. Use yes or no.
 .PARAMETER Service
 Whether to start at logon and keep running. Use yes or no.
 .PARAMETER Firewall
@@ -101,6 +113,11 @@ param(
     [Nullable[decimal]]$XpRate,
     [Nullable[decimal]]$GatherRate,
     [Nullable[decimal]]$LootRate,
+    [string]$Exchange,
+    [Nullable[decimal]]$StackSize,
+    [string]$BankBoxes,
+    [string]$DesolateDecay,
+    [string]$Invasions,
     [string]$RespawnScaling,
     [Nullable[decimal]]$RespawnRadius,
     [Nullable[decimal]]$RespawnSpeedup,
@@ -111,6 +128,7 @@ param(
     [Nullable[int]]$MaxImportLevel,
     [string]$StripGear,
     [AllowEmptyString()][string]$ImportAllowlist,
+    [string]$PortableSnapshots,
     [string]$Service,
     [string]$Firewall,
     [string]$Archive,
@@ -297,6 +315,23 @@ function Convert-YesNo([string]$Value, [string]$Name) {
     if ($Value -match '^(?i:y|yes|true|1)$') { return $true }
     if ($Value -match '^(?i:n|no|false|0)$') { return $false }
     throw "$Name must be yes or no."
+}
+
+# The pace a value names, as the server reads it, or an empty string when it names none.
+function Convert-Pace([string]$Value) {
+    switch ($Value.Trim().ToLowerInvariant()) {
+        { $_ -in @('off', '0') } { return 'Off' }
+        { $_ -in @('half', '1') } { return 'Half' }
+        { $_ -in @('normal', '2') } { return 'Normal' }
+        { $_ -in @('double', '3') } { return 'Double' }
+        default { return '' }
+    }
+}
+
+function Get-PaceOption([string]$Value, [bool]$WasPassed, [string]$Prompt, [string]$Existing) {
+    $default = Convert-Pace $Existing
+    if ($default -eq '') { $default = 'Normal' }
+    return Convert-Pace (Get-TextOption $Value $WasPassed "$Prompt (off, half, normal or double)" $default { param($v) (Convert-Pace $v) -ne '' } 'Enter off, half, normal or double.')
 }
 
 function Get-YesNoOption([string]$Value, [bool]$WasPassed, [string]$Prompt, [bool]$Default) {
@@ -492,6 +527,13 @@ $deathPenaltyValue = if ($DeathPenalty -eq 'keep') { 'KeepInventory' } else { 'D
 $XpRate = Get-DecimalOption $XpRate ($PSBoundParameters.ContainsKey('XpRate')) 'Experience multiplier' ([decimal](Get-Property $existingWorld 'XpRate' 1))
 $GatherRate = Get-DecimalOption $GatherRate ($PSBoundParameters.ContainsKey('GatherRate')) 'Gathering multiplier' ([decimal](Get-Property $existingWorld 'GatherRate' 1))
 $LootRate = Get-DecimalOption $LootRate ($PSBoundParameters.ContainsKey('LootRate')) 'Loot multiplier' ([decimal](Get-Property $existingWorld 'LootRate' 1))
+$ExchangeEnabled = Get-YesNoOption $Exchange ($PSBoundParameters.ContainsKey('Exchange')) 'Players can trade on the Player Exchange' ([bool](Get-Property $existingWorld 'ExchangeEnabled' $true))
+Write-Host 'Stack size: 0.5 halves resources only, such as ore, logs and herbs. A whole number from 1 to 10 multiplies every stack.'
+$StackSize = [decimal](Get-TextOption $StackSize ($PSBoundParameters.ContainsKey('StackSize')) 'Stack size' ([string](Get-Property $existingWorld 'StackMultiplier' 1)) { param($v) $v -match '^(0\.50*|([1-9]|10)(\.0+)?)$' } 'Enter 0.5, or a whole number from 1 to 10.')
+Write-Host 'Bank boxes: yes makes them work like a bank teller, with withdrawing and no fee. No lets them take deposits only.'
+$BankBoxFullAccess = Get-YesNoOption $BankBoxes ($PSBoundParameters.ContainsKey('BankBoxes')) 'Bank boxes work like a bank teller' ([bool](Get-Property $existingWorld 'BankBoxFullAccess' $false))
+$DesolateDecay = Get-PaceOption $DesolateDecay ($PSBoundParameters.ContainsKey('DesolateDecay')) 'How fast rebuilt locations wear down' ([string](Get-Property $existingWorld 'DesolateDecay' 'Normal'))
+$Invasions = Get-PaceOption $Invasions ($PSBoundParameters.ContainsKey('Invasions')) 'How often invasions land' ([string](Get-Property $existingWorld 'Invasions' 'Normal'))
 
 $existingRespawn = if ($null -ne $existingApp) { Get-Property $existingApp 'RespawnScalingConfig' $null } else { $null }
 Write-Host ''
@@ -514,10 +556,11 @@ Write-Host ''
 Write-Host 'Characters' -ForegroundColor Cyan
 $MaxCharacters = Get-IntOption $MaxCharacters ($PSBoundParameters.ContainsKey('MaxCharacters')) 'Characters per Steam account' ([int](Get-Property $existingWorld 'MaxCharactersPerUser' 10)) 1 100
 $TransfersEnabled = Get-YesNoOption $Transfers ($PSBoundParameters.ContainsKey('Transfers')) 'Accept characters from other worlds' ([bool](Get-Property $existingWorld 'AcceptsTransfers' $false))
-$MaxImportLevel = Get-IntOption $MaxImportLevel ($PSBoundParameters.ContainsKey('MaxImportLevel')) 'Highest level allowed in, where 0 allows any level' ([int](Get-Property $existingWorld 'MaxImportLevel' 0)) 0 2147483647
+$MaxImportLevel = Get-IntOption $MaxImportLevel ($PSBoundParameters.ContainsKey('MaxImportLevel')) 'Highest Power a character can arrive with, where 0 allows any' ([int](Get-Property $existingWorld 'MaxImportLevel' 0)) 0 2147483647
 $StripGearEnabled = Get-YesNoOption $StripGear ($PSBoundParameters.ContainsKey('StripGear')) 'Remove gear from arriving characters' ([bool](Get-Property $existingWorld 'StripGearOnImport' $false))
 $ImportAllowlist = Get-TextOption $ImportAllowlist ($PSBoundParameters.ContainsKey('ImportAllowlist')) 'Steam IDs allowed to bring characters in, empty allows everyone' ([string](Get-Property $existingWorld 'ImportAllowlist' '')) { param($v) Test-SteamIds $v } 'Enter 17-digit SteamID64 values separated by commas.'
 $ImportAllowlist = Normalize-SteamIds $ImportAllowlist
+$SnapshotsEnabled = Get-YesNoOption $PortableSnapshots ($PSBoundParameters.ContainsKey('PortableSnapshots')) 'Players can take characters from this world to other worlds' ([bool](Get-Property $existingWorld 'PortableSnapshots' $true))
 
 Write-Host ''
 Write-Host 'Running' -ForegroundColor Cyan
@@ -552,9 +595,15 @@ Write-Host "Players and difficulty: $MaxPlayers, $Difficulty"
 Write-Host "Join password: $(if ([string]::IsNullOrEmpty($Password)) { 'empty' } else { 'set' })"
 Write-Host "Admins: $(if ([string]::IsNullOrEmpty($Admins)) { 'empty' } else { $Admins })"
 Write-Host "Rates: XP $XpRate, gather $GatherRate, loot $LootRate"
+Write-Host "Exchange: $ExchangeEnabled"
+Write-Host "Stack size: $StackSize"
+Write-Host "Full bank boxes: $BankBoxFullAccess"
+Write-Host "Desolate decay: $DesolateDecay"
+Write-Host "Invasions: $Invasions"
 Write-Host "Respawn scaling: $(if ($RespawnScalingEnabled) { "yes, radius $RespawnRadius m, speedup $RespawnSpeedup, floor $RespawnFloor" } else { 'no' })"
 Write-Host "AFK: $(if ($AfkThresholdSeconds -eq 0) { 'off' } else { "after $AfkThresholdSeconds seconds without activity" })"
 Write-Host "Transfers: $TransfersEnabled"
+Write-Host "Characters can leave: $SnapshotsEnabled"
 Write-Host "Start at logon: $ServiceEnabled"
 Write-Host "Windows Firewall: $FirewallEnabled"
 Write-Host "Install source: $(if ($archiveMode) { 'release archive' } else { "Steam branch $steamBranch" })"
@@ -662,12 +711,18 @@ $worldValues = [ordered]@{
     GatherRate = $GatherRate
     LootRate = $LootRate
     DeathPenalty = $deathPenaltyValue
+    ExchangeEnabled = $ExchangeEnabled
+    StackMultiplier = $StackSize
+    BankBoxFullAccess = $BankBoxFullAccess
+    DesolateDecay = $DesolateDecay
+    Invasions = $Invasions
     Difficulty = $Difficulty
     AcceptsTransfers = $TransfersEnabled
     MaxCharactersPerUser = $MaxCharacters
     MaxImportLevel = $MaxImportLevel
     StripGearOnImport = $StripGearEnabled
     ImportAllowlist = $ImportAllowlist
+    PortableSnapshots = $SnapshotsEnabled
     Admins = $Admins
     OriginServerId = [string](Get-Property $existingWorld 'OriginServerId' '')
     ServerPassword = $Password

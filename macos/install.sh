@@ -48,6 +48,11 @@ Every option is prompted unless it is passed here or --yes is used.
   --xp-rate NUMBER         Multiplier from 0.1 to 10
   --gather-rate NUMBER     Multiplier from 0.1 to 10
   --loot-rate NUMBER       Multiplier from 0.1 to 10
+  --exchange yes|no        Players can trade on the Player Exchange
+  --stack-size NUMBER      0.5 halves resource stacks, a whole number from 1 to 10 multiplies every stack
+  --bank-boxes yes|no      Bank boxes work like a bank teller instead of taking deposits only
+  --desolate-decay VALUE   How fast rebuilt locations wear down: off, half, normal or double
+  --invasions VALUE        How often invasions land: off, half, normal or double
   --respawn-scaling yes|no
   --respawn-radius NUMBER  Nearby player radius from 1 to 500 metres
   --respawn-speedup NUMBER Speedup per extra player from 0 to 10
@@ -57,8 +62,11 @@ Every option is prompted unless it is passed here or --yes is used.
   --max-characters NUMBER  Characters per Steam account from 1 to 100
   --transfers yes|no
   --max-import-level NUMBER
+                           Highest Power a character can arrive with, 0 means any
   --strip-gear yes|no
   --import-allowlist IDS   Comma-separated SteamID64 IDs
+  --portable-snapshots yes|no
+                           Players can take characters from this world to other worlds
   --service yes|no         Start at login and keep running
   --firewall yes|no        Add the server to the macOS application firewall
   --archive FILE           Install from an osx-arm64 release archive
@@ -70,7 +78,7 @@ EOF
 }
 
 # Mark flag values separately so an explicitly empty value is still respected.
-for key in INSTALL_DIR DATA_DIR WORLD SERVER_NAME PORT QUERY_PORT REGION MAX_PLAYERS PASSWORD ADMINS DIFFICULTY WORLD_DISPLAY_NAME DESCRIPTION PVP DEATH_PENALTY XP_RATE GATHER_RATE LOOT_RATE RESPAWN_SCALING RESPAWN_RADIUS RESPAWN_SPEEDUP RESPAWN_FLOOR AFK_THRESHOLD_SECONDS MAX_CHARACTERS TRANSFERS MAX_IMPORT_LEVEL STRIP_GEAR IMPORT_ALLOWLIST SERVICE FIREWALL; do
+for key in INSTALL_DIR DATA_DIR WORLD SERVER_NAME PORT QUERY_PORT REGION MAX_PLAYERS PASSWORD ADMINS DIFFICULTY WORLD_DISPLAY_NAME DESCRIPTION PVP DEATH_PENALTY XP_RATE GATHER_RATE LOOT_RATE EXCHANGE STACK_SIZE BANK_BOXES DESOLATE_DECAY INVASIONS RESPAWN_SCALING RESPAWN_RADIUS RESPAWN_SPEEDUP RESPAWN_FLOOR AFK_THRESHOLD_SECONDS MAX_CHARACTERS TRANSFERS MAX_IMPORT_LEVEL STRIP_GEAR IMPORT_ALLOWLIST PORTABLE_SNAPSHOTS SERVICE FIREWALL; do
     eval "${key}_SET=no"
 done
 
@@ -100,6 +108,11 @@ while [ "$#" -gt 0 ]; do
         --xp-rate) need_value "$@"; XP_RATE=$2; XP_RATE_SET=yes; shift 2 ;;
         --gather-rate) need_value "$@"; GATHER_RATE=$2; GATHER_RATE_SET=yes; shift 2 ;;
         --loot-rate) need_value "$@"; LOOT_RATE=$2; LOOT_RATE_SET=yes; shift 2 ;;
+        --exchange) need_value "$@"; EXCHANGE=$2; EXCHANGE_SET=yes; shift 2 ;;
+        --stack-size) need_value "$@"; STACK_SIZE=$2; STACK_SIZE_SET=yes; shift 2 ;;
+        --bank-boxes) need_value "$@"; BANK_BOXES=$2; BANK_BOXES_SET=yes; shift 2 ;;
+        --desolate-decay) need_value "$@"; DESOLATE_DECAY=$2; DESOLATE_DECAY_SET=yes; shift 2 ;;
+        --invasions) need_value "$@"; INVASIONS=$2; INVASIONS_SET=yes; shift 2 ;;
         --respawn-scaling) need_value "$@"; RESPAWN_SCALING=$2; RESPAWN_SCALING_SET=yes; shift 2 ;;
         --respawn-radius) need_value "$@"; RESPAWN_RADIUS=$2; RESPAWN_RADIUS_SET=yes; shift 2 ;;
         --respawn-speedup) need_value "$@"; RESPAWN_SPEEDUP=$2; RESPAWN_SPEEDUP_SET=yes; shift 2 ;;
@@ -110,6 +123,7 @@ while [ "$#" -gt 0 ]; do
         --max-import-level) need_value "$@"; MAX_IMPORT_LEVEL=$2; MAX_IMPORT_LEVEL_SET=yes; shift 2 ;;
         --strip-gear) need_value "$@"; STRIP_GEAR=$2; STRIP_GEAR_SET=yes; shift 2 ;;
         --import-allowlist) need_value "$@"; IMPORT_ALLOWLIST=$2; IMPORT_ALLOWLIST_SET=yes; shift 2 ;;
+        --portable-snapshots) need_value "$@"; PORTABLE_SNAPSHOTS=$2; PORTABLE_SNAPSHOTS_SET=yes; shift 2 ;;
         --service) need_value "$@"; SERVICE=$2; SERVICE_SET=yes; shift 2 ;;
         --firewall) need_value "$@"; FIREWALL=$2; FIREWALL_SET=yes; shift 2 ;;
         *) fail "Unknown option: $1. Run with --help to see all options." ;;
@@ -184,10 +198,15 @@ validate_yes_no() { [ "$1" = yes ] || [ "$1" = no ]; }
 validate_port() { case "$1" in ''|*[!0-9]*) return 1;; esac; [ "$1" -ge 1 ] && [ "$1" -le 65535 ]; }
 validate_uint_range() { case "$1" in ''|*[!0-9]*) return 1;; esac; [ "$1" -ge "$2" ] && [ "$1" -le "$3" ]; }
 validate_rate() { awk 'BEGIN { exit !(ARGV[1] ~ /^[0-9]+([.][0-9]+)?$/ && ARGV[1] >= 0.1 && ARGV[1] <= 10) }' "$1"; }
+validate_stack_size() { LC_ALL=C awk 'BEGIN { s = ARGV[1]; exit !(s ~ /^[0-9]+([.][0-9]+)?$/ && (s + 0 == 0.5 || (s + 0 == int(s) && s + 0 >= 1 && s + 0 <= 10))) }' "$1"; }
 validate_query_port() { validate_port "$1" && [ "$1" -ne "$PORT" ]; }
 validate_decimal_range() { LC_ALL=C awk 'BEGIN { exit !(ARGV[1] ~ /^[0-9]+([.][0-9]+)?$/ && ARGV[1] >= ARGV[2] && ARGV[1] <= ARGV[3]) }' "$1" "$2" "$3"; }
 validate_region() { case $(printf '%s' "$1" | tr '[:upper:]' '[:lower:]') in usa|eu|oce|0|1|2) return 0;; *) return 1;; esac; }
 canonical_region() { case $(printf '%s' "$1" | tr '[:upper:]' '[:lower:]') in usa|0) printf Usa;; eu|1) printf Eu;; oce|2) printf Oce;; esac; }
+canonical_pace() { case $(printf '%s' "$1" | tr '[:upper:]' '[:lower:]') in off|0) printf Off;; half|1) printf Half;; normal|2) printf Normal;; double|3) printf Double;; *) return 1;; esac; }
+validate_pace() { canonical_pace "$1" >/dev/null; }
+# A pace setting of the world, or Normal when it is missing or unreadable, as the server reads it.
+world_pace() { canonical_pace "$(json_get "$WORLD_FILE" "$1" Normal)" || printf Normal; }
 validate_ids() {
     [ -z "$1" ] && return 0
     oldifs=$IFS; IFS=,
@@ -390,6 +409,22 @@ prompt_value GATHER_RATE "Gather multiplier from 0.1 to 10" "$(json_get "$WORLD_
 reprompt GATHER_RATE "Gather multiplier must be a number from 0.1 to 10." validate_rate
 prompt_value LOOT_RATE "Loot multiplier from 0.1 to 10" "$(json_get "$WORLD_FILE" LootRate 1)"
 reprompt LOOT_RATE "Loot multiplier must be a number from 0.1 to 10." validate_rate
+exchange_default=$(json_get "$WORLD_FILE" ExchangeEnabled true); [ "$exchange_default" = true ] && exchange_default=yes || exchange_default=no
+prompt_value EXCHANGE "Players can trade on the Player Exchange (yes or no)" "$exchange_default"
+reprompt EXCHANGE "Exchange must be yes or no." validate_yes_no
+info "Stack size: 0.5 halves resources only, such as ore, logs and herbs. A whole number from 1 to 10 multiplies every stack."
+prompt_value STACK_SIZE "Stack size" "$(json_get_ci "$WORLD_FILE" StackMultiplier 1)"
+reprompt STACK_SIZE "Stack size must be 0.5, or a whole number from 1 to 10." validate_stack_size
+bank_default=$(json_get "$WORLD_FILE" BankBoxFullAccess false); [ "$bank_default" = true ] && bank_default=yes || bank_default=no
+info "Bank boxes: yes makes them work like a bank teller, with withdrawing and no fee. No lets them take deposits only."
+prompt_value BANK_BOXES "Bank boxes work like a bank teller (yes or no)" "$bank_default"
+reprompt BANK_BOXES "Bank boxes must be yes or no." validate_yes_no
+prompt_value DESOLATE_DECAY "How fast rebuilt locations wear down (off, half, normal or double)" "$(world_pace DesolateDecay)"
+reprompt DESOLATE_DECAY "Desolate decay must be off, half, normal or double." validate_pace
+DESOLATE_DECAY=$(canonical_pace "$DESOLATE_DECAY")
+prompt_value INVASIONS "How often invasions land (off, half, normal or double)" "$(world_pace Invasions)"
+reprompt INVASIONS "Invasions must be off, half, normal or double." validate_pace
+INVASIONS=$(canonical_pace "$INVASIONS")
 
 info ""
 info "Respawn scaling"
@@ -424,14 +459,16 @@ reprompt MAX_CHARACTERS "Characters must be a number from 1 to 100." validate_ui
 transfers_default=$(json_get "$WORLD_FILE" AcceptsTransfers false); [ "$transfers_default" = true ] && transfers_default=yes || transfers_default=no
 prompt_value TRANSFERS "Accept characters from other worlds (yes or no)" "$transfers_default"
 reprompt TRANSFERS "Transfers must be yes or no." validate_yes_no
-prompt_value MAX_IMPORT_LEVEL "Highest import level, 0 means any" "$(json_get "$WORLD_FILE" MaxImportLevel 0)"
-reprompt MAX_IMPORT_LEVEL "Max import level must be zero or a positive whole number." validate_uint
+prompt_value MAX_IMPORT_LEVEL "Highest Power a character can arrive with, 0 means any" "$(json_get "$WORLD_FILE" MaxImportLevel 0)"
+reprompt MAX_IMPORT_LEVEL "Max import Power must be zero or a positive whole number." validate_uint
 strip_default=$(json_get "$WORLD_FILE" StripGearOnImport false); [ "$strip_default" = true ] && strip_default=yes || strip_default=no
 prompt_value STRIP_GEAR "Remove gear from arriving characters (yes or no)" "$strip_default"
 reprompt STRIP_GEAR "Strip gear must be yes or no." validate_yes_no
 prompt_value IMPORT_ALLOWLIST "Steam IDs allowed to import, empty means everyone" "$(json_get "$WORLD_FILE" ImportAllowlist "")"
 reprompt IMPORT_ALLOWLIST "Import allowlist must contain 17-digit SteamID64 values separated by commas." validate_ids
-
+snapshots_default=$(json_get "$WORLD_FILE" PortableSnapshots true); [ "$snapshots_default" = true ] && snapshots_default=yes || snapshots_default=no
+prompt_value PORTABLE_SNAPSHOTS "Players can take characters from this world to other worlds (yes or no)" "$snapshots_default"
+reprompt PORTABLE_SNAPSHOTS "Portable snapshots must be yes or no." validate_yes_no
 
 info ""
 info "Running"
@@ -444,7 +481,10 @@ info ""
 info "Install summary"
 printf 'Install folder: %s\nData folder: %s\nWorld: %s\nServer name: %s\nGame port: %s UDP\nQuery port: %s UDP\nRegion: %s\nMax players: %s\nPassword: ' "$INSTALL_DIR" "$DATA_DIR" "$WORLD" "$SERVER_NAME" "$PORT" "$QUERY_PORT" "$REGION" "$MAX_PLAYERS"
 [ -n "$PASSWORD" ] && info set || info empty
-printf 'Admins: %s\nDifficulty: %s\nWorld display name: %s\nDescription: %s\nPvP: %s\nDeath penalty: %s\nXP rate: %s\nGather rate: %s\nLoot rate: %s\nRespawn scaling: %s\nRespawn radius: %s\nRespawn speedup: %s\nRespawn floor: %s\nAFK threshold seconds: %s\nMax characters: %s\nTransfers: %s\nMax import level: %s\nStrip gear: %s\nImport allowlist: %s\nService: %s\nFirewall: %s\n' "$ADMINS" "$DIFFICULTY" "$WORLD_DISPLAY_NAME" "$DESCRIPTION" "$PVP" "$DEATH_PENALTY" "$XP_RATE" "$GATHER_RATE" "$LOOT_RATE" "$RESPAWN_SCALING" "$RESPAWN_RADIUS" "$RESPAWN_SPEEDUP" "$RESPAWN_FLOOR" "$AFK_THRESHOLD_SECONDS" "$MAX_CHARACTERS" "$TRANSFERS" "$MAX_IMPORT_LEVEL" "$STRIP_GEAR" "$IMPORT_ALLOWLIST" "$SERVICE" "$FIREWALL"
+printf 'Admins: %s\nDifficulty: %s\nWorld display name: %s\nDescription: %s\nPvP: %s\nDeath penalty: %s\nXP rate: %s\nGather rate: %s\nLoot rate: %s\n' "$ADMINS" "$DIFFICULTY" "$WORLD_DISPLAY_NAME" "$DESCRIPTION" "$PVP" "$DEATH_PENALTY" "$XP_RATE" "$GATHER_RATE" "$LOOT_RATE"
+printf 'Exchange: %s\nStack size: %s\nFull bank boxes: %s\nDesolate decay: %s\nInvasions: %s\n' "$EXCHANGE" "$STACK_SIZE" "$BANK_BOXES" "$DESOLATE_DECAY" "$INVASIONS"
+printf 'Respawn scaling: %s\nRespawn radius: %s\nRespawn speedup: %s\nRespawn floor: %s\nAFK threshold seconds: %s\n' "$RESPAWN_SCALING" "$RESPAWN_RADIUS" "$RESPAWN_SPEEDUP" "$RESPAWN_FLOOR" "$AFK_THRESHOLD_SECONDS"
+printf 'Max characters: %s\nTransfers: %s\nMax import Power: %s\nStrip gear: %s\nImport allowlist: %s\nCharacters can leave: %s\nService: %s\nFirewall: %s\n' "$MAX_CHARACTERS" "$TRANSFERS" "$MAX_IMPORT_LEVEL" "$STRIP_GEAR" "$IMPORT_ALLOWLIST" "$PORTABLE_SNAPSHOTS" "$SERVICE" "$FIREWALL"
 if [ "$YES" != yes ]; then
     printf 'Continue with the install? [yes]: '
     IFS= read -r proceed || fail "Input ended before confirmation."
@@ -532,6 +572,9 @@ jqstr() { printf '"'; json_escape "$1"; printf '"'; }
 [ "$PVP" = yes ] && PVP_JSON=true || PVP_JSON=false
 [ "$TRANSFERS" = yes ] && TRANSFERS_JSON=true || TRANSFERS_JSON=false
 [ "$STRIP_GEAR" = yes ] && STRIP_JSON=true || STRIP_JSON=false
+[ "$EXCHANGE" = yes ] && EXCHANGE_JSON=true || EXCHANGE_JSON=false
+[ "$BANK_BOXES" = yes ] && BANK_JSON=true || BANK_JSON=false
+[ "$PORTABLE_SNAPSHOTS" = yes ] && SNAPSHOTS_JSON=true || SNAPSHOTS_JSON=false
 [ "$DEATH_PENALTY" = keep ] && DEATH_JSON=KeepInventory || DEATH_JSON=DeathContainer
 CREATED=$(json_get "$WORLD_FILE" CreatedDate "$(date -u '+%Y-%m-%d %H:%M:%S')")
 LAST_PLAYED=$(json_get "$WORLD_FILE" LastPlayedDate "$CREATED")
@@ -572,7 +615,9 @@ JXA
 }
 
 merge_json_world() {
-    SETTINGS_FILE=$WORLD_FILE WORLD_DISPLAY_NAME=$WORLD_DISPLAY_NAME DESCRIPTION=$DESCRIPTION MAX_PLAYERS=$MAX_PLAYERS PVP_JSON=$PVP_JSON XP_RATE=$XP_RATE GATHER_RATE=$GATHER_RATE LOOT_RATE=$LOOT_RATE DEATH_JSON=$DEATH_JSON DIFFICULTY=$DIFFICULTY TRANSFERS_JSON=$TRANSFERS_JSON MAX_CHARACTERS=$MAX_CHARACTERS MAX_IMPORT_LEVEL=$MAX_IMPORT_LEVEL STRIP_JSON=$STRIP_JSON IMPORT_ALLOWLIST=$IMPORT_ALLOWLIST ADMINS=$ADMINS ORIGIN=$ORIGIN PASSWORD=$PASSWORD CREATED=$CREATED LAST_PLAYED=$LAST_PLAYED \
+    SETTINGS_FILE=$WORLD_FILE WORLD_DISPLAY_NAME=$WORLD_DISPLAY_NAME DESCRIPTION=$DESCRIPTION MAX_PLAYERS=$MAX_PLAYERS PVP_JSON=$PVP_JSON XP_RATE=$XP_RATE GATHER_RATE=$GATHER_RATE LOOT_RATE=$LOOT_RATE DEATH_JSON=$DEATH_JSON DIFFICULTY=$DIFFICULTY \
+    EXCHANGE_JSON=$EXCHANGE_JSON STACK_SIZE=$STACK_SIZE BANK_JSON=$BANK_JSON DESOLATE_DECAY=$DESOLATE_DECAY INVASIONS=$INVASIONS SNAPSHOTS_JSON=$SNAPSHOTS_JSON \
+    TRANSFERS_JSON=$TRANSFERS_JSON MAX_CHARACTERS=$MAX_CHARACTERS MAX_IMPORT_LEVEL=$MAX_IMPORT_LEVEL STRIP_JSON=$STRIP_JSON IMPORT_ALLOWLIST=$IMPORT_ALLOWLIST ADMINS=$ADMINS ORIGIN=$ORIGIN PASSWORD=$PASSWORD CREATED=$CREATED LAST_PLAYED=$LAST_PLAYED \
     osascript -l JavaScript <<'JXA' >/dev/null || fail "Could not merge world settings into $WORLD_FILE."
 ObjC.import('Foundation');
 function env(name) { return ObjC.unwrap($.NSProcessInfo.processInfo.environment.objectForKey(name)); }
@@ -585,6 +630,7 @@ if ($.NSFileManager.defaultManager.fileExistsAtPath(file)) {
 }
 root.DisplayName=env('WORLD_DISPLAY_NAME'); root.Description=env('DESCRIPTION'); root.MaxPlayers=Number(env('MAX_PLAYERS')); root.PvPEnabled=env('PVP_JSON')==='true';
 root.XpRate=Number(env('XP_RATE')); root.GatherRate=Number(env('GATHER_RATE')); root.LootRate=Number(env('LOOT_RATE')); root.DeathPenalty=env('DEATH_JSON'); root.Difficulty=env('DIFFICULTY');
+root.ExchangeEnabled=env('EXCHANGE_JSON')==='true'; root.StackMultiplier=Number(env('STACK_SIZE')); root.BankBoxFullAccess=env('BANK_JSON')==='true'; root.DesolateDecay=env('DESOLATE_DECAY'); root.Invasions=env('INVASIONS'); root.PortableSnapshots=env('SNAPSHOTS_JSON')==='true';
 root.AcceptsTransfers=env('TRANSFERS_JSON')==='true'; root.MaxCharactersPerUser=Number(env('MAX_CHARACTERS')); root.MaxImportLevel=Number(env('MAX_IMPORT_LEVEL')); root.StripGearOnImport=env('STRIP_JSON')==='true';
 root.ImportAllowlist=env('IMPORT_ALLOWLIST'); root.Admins=env('ADMINS'); root.OriginServerId=env('ORIGIN'); root.ServerPassword=env('PASSWORD'); root.CreatedDate=env('CREATED'); root.LastPlayedDate=env('LAST_PLAYED');
 var output = JSON.stringify(root, null, 2) + '\n';
