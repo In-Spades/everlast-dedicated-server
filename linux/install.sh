@@ -181,7 +181,7 @@ json_get_ci() {
     local value=""
     [ -f "$1" ] && value=$(jq -r --arg section "$2" --arg key "$3" '
         def ci($name): to_entries | map(select(.key | ascii_downcase == ($name | ascii_downcase))) | last | .value;
-        (ci($section) // {}) | ci($key) // empty | tostring' "$1")
+        (ci($section) // {}) | ci($key) | if . == null then empty else tostring end' "$1")
     if [ -n "$value" ]; then printf '%s' "$value"; else printf '%s' "$4"; fi
 }
 
